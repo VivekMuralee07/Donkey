@@ -119,6 +119,10 @@ body.tb{padding-top:max(56px,calc(env(safe-area-inset-top) + 50px))}
 .ic{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--gold);font-family:Georgia,serif;font-style:italic;font-size:18px}
 .rc ul{margin:0;padding-left:20px;font-size:14px;line-height:1.5}.rc li{margin-bottom:8px}.rc b{color:#ffe08a}
 .rc .x{position:absolute;top:10px;right:10px;width:34px;height:34px;padding:0;border-radius:50%;font-size:15px;background:#ffffff22;color:#fff;box-shadow:none}
+.wide{display:block;width:100%;margin-top:10px}
+.jr{display:flex;gap:8px;margin-top:10px}.jr input{margin:0;flex:1;min-width:0}.jr button{flex:none}
+.net{color:var(--mut);font-size:13px;min-height:18px;margin-top:10px}
+button.link{background:none;box-shadow:none;color:var(--mut);font-weight:700;font-size:14px;padding:8px 12px;margin-top:4px}
 .seg{display:inline-flex;border-radius:12px;overflow:hidden;box-shadow:inset 0 0 0 1px #ffffff30}
 .seg button{border-radius:0;box-shadow:none;background:#ffffff14;color:#fff;padding:9px 16px;font-size:14px}.seg button:active{transform:none}
 .seg button.on{background:linear-gradient(180deg,#ffd75e,#e8a91c);color:#3a2600}
@@ -160,7 +164,7 @@ body.tb{padding-top:max(56px,calc(env(safe-area-inset-top) + 50px))}
 const SU=['♠','♣','♦','♥'],RN={11:'J',12:'Q',13:'K',14:'A'},su=c=>Math.floor(c/13),rk=c=>c%13+2,rl=r=>RN[r]||r;
 const AV=['🦁','🐯','🐼','🦊','🐸','🐵','🦄','🐶','🐱','🐙','🦉','🐢','🐧','🐘','🦖','🐰'];
 const $=document.getElementById('app'),esc=t=>String(t).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
-let ws,S=null,uname='',err='',room='',pid='',avatar='',sel=null,animHand=false,prevTL=0,lvl=0,tableMode=false,winAt=0,pendingDraw=false,botLevel='easy',chatMsgs=[],unread=0;
+let ws,outbox=[],joining=false,S=null,uname='',err='',room='',pid='',avatar='',sel=null,animHand=false,prevTL=0,lvl=0,tableMode=false,winAt=0,pendingDraw=false,botLevel='easy',chatMsgs=[],unread=0;
 try{room=localStorage.getItem('dk_room')||'';uname=localStorage.getItem('dk_name')||'';avatar=localStorage.getItem('dk_av')||'';pid=localStorage.getItem('dk_pid')||'';if(!pid){pid=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem('dk_pid',pid)}}catch(e){pid=pid||Math.random().toString(36).slice(2)+Date.now().toString(36)}
 
 try{botLevel=localStorage.getItem('dk_lvl')||'easy'}catch(e){}
@@ -324,7 +328,7 @@ function donkeys(counts,winner){
 }
 function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);ws.binaryType='arraybuffer';
-  ws.onopen=()=>{if(room&&uname&&S)join();draw()};
+  ws.onopen=()=>{if(room&&uname&&S)join();const q=outbox;outbox=[];q.forEach(send);draw()};
   ws.onmessage=e=>{
     if(typeof e.data!=='string'){const u=new Uint8Array(e.data);if(u[0]===1&&u.length>2)playChunk(u[1],u.subarray(2));return}
     const m=JSON.parse(e.data);
@@ -332,15 +336,17 @@ function connect(){
       if(ng&&ng.first&&(!pg||pg.over)){animHand=true;sfx('start')}
       else if(ng&&pg&&!ng.over&&ng.seq>pg.seq)sfx('card');
       if(ng&&ng.over&&(!pg||!pg.over)){const sad=isDonkey(ng,m.me);sfx(sad?'sad':'win');rain(sad?['🫏']:['🎉','✨','⭐','🃏','♠','♥','♦','♣'])}
-      S=m;err='';if(m.players[m.me]&&m.players[m.me].avatar){avatar=m.players[m.me].avatar;try{localStorage.setItem('dk_av',avatar)}catch(e){}}}
+      S=m;err='';joining=false;if(m.players[m.me]&&m.players[m.me].avatar){avatar=m.players[m.me].avatar;try{localStorage.setItem('dk_av',avatar)}catch(e){}}}
     else if(m.type==='chatlog'){chatMsgs=m.msgs||[];unread=0;renderChat()}
     else if(m.type==='chat'){chatMsgs.push(m.msg);if(chatMsgs.length>60)chatMsgs.shift();if(chatEl.hidden&&!m.msg.mine)unread++;renderChat()}
-    else if(m.type==='error'){err=m.text;if(m.left)S=null}
+    else if(m.type==='error'){err=m.text;joining=false;if(m.left)S=null}
     if(m.type==='state')syncVoice();
     draw()};
-  ws.onclose=()=>setTimeout(connect,1500);
+  ws.onclose=()=>{if(!S)draw();setTimeout(connect,1500)};
 }
-const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
+/* Messages sent while the socket is still connecting wait in a small outbox instead of being dropped. */
+const online=()=>!!ws&&ws.readyState===1;
+const send=o=>{if(online())ws.send(JSON.stringify(o));else{outbox.push(o);if(outbox.length>20)outbox.shift()}};
 function join(){send({type:'join',code:room,name:uname,pid,avatar})}
 
 function card(c,cls,x){const s=SU[su(c)],r=rl(rk(c));return `<div class="card ${su(c)>1?'r':''} ${rk(c)>=11&&rk(c)<=13?'f':rk(c)===14?'a':''} ${cls||''}" ${x||''}><div class="i"><span class="rk">${r}</span><span class="st">${s}</span></div><div class="c">${s}</div></div>`}
@@ -365,16 +371,22 @@ function handHTML(hand,myTurn,ok){
 }
 
 function render(){
-  if(!S){$.innerHTML=`<div class="panel">${HERO}${LOGO}<div class="sub">${invited?'🎉 You are invited to room <b>'+esc(invited)+'</b>. Enter your name and tap Join.':'2–5 player card game (play alone against bots too). Pick a name, then create a room code and share it with friends, or enter the code they gave you.'}</div>
-    <input id="nm" maxlength="14" placeholder="Your name" value="${esc(uname)}" style="text-transform:none;letter-spacing:0">
-    <input id="rc" maxlength="6" placeholder="ROOM CODE" value="${esc(room)}"><button id="jb">Join / Create room</button>
-    <div style="margin-top:10px"><button id="rnd" class="sec">Make a random code</button></div><div style="margin-top:10px"><button id="inv" class="sec">🔗 Share invite link</button></div><div style="margin-top:10px"><button id="stb" class="sec">📊 My statistics</button></div><div class="err">${esc(err)}</div></div>`;
-    document.getElementById('rnd').onclick=()=>{document.getElementById('rc').value=Math.random().toString(36).slice(2,6).toUpperCase()};
+  if(!S){const on=online();if(!uname)uname='Player '+(1000+Math.floor(Math.random()*9000));
+    $.innerHTML=`<div class="panel">${HERO}${LOGO}<div class="sub">${invited?'🎉 You are invited to room <b>'+esc(invited)+'</b>. Check your name and tap Join.':'A card game for 2 to 5 players. Play against bots, or share a room code with friends.'}</div>
+    <input id="nm" maxlength="14" placeholder="Your name" aria-label="Your name" value="${esc(uname)}" style="text-transform:none;letter-spacing:0">
+    ${invited?'':'<button id="pb" class="wide">🤖 Play with bots</button><button id="cr" class="sec wide">Create a room for friends</button>'}
+    <div class="jr"><input id="rc" maxlength="6" placeholder="ROOM CODE" aria-label="Room code" value="${esc(invited||'')}"><button id="jb" class="${invited?'':'sec'}">Join</button></div>
+    <div class="net">${on?(joining?'Joining the room…':''):joining?'⏳ The game server is waking up. You will join as soon as it answers.':'⏳ Connecting to the game server. It can take up to a minute to wake up.'}</div>
+    <button id="stb" class="link">📊 My statistics</button><div class="err">${esc(err)}</div></div>`;
+    const nm=()=>{uname=document.getElementById('nm').value.trim()||uname;try{localStorage.setItem('dk_name',uname)}catch(e){}return uname};
+    const go=(code,bots)=>{nm();room=code;err='';joining=true;try{localStorage.setItem('dk_room',room)}catch(e){}join();
+      if(bots){send({type:'addbot',level:botLevel});send({type:'addbot',level:botLevel});send({type:'start'})}draw()};
+    const newCode=()=>Math.random().toString(36).slice(2,7).toUpperCase().replace(/[^A-Z0-9]/g,'X');
     document.getElementById('stb').onclick=openStats;
-    document.getElementById('inv').onclick=()=>{const rc=document.getElementById('rc');let c=cleanCode(rc.value);if(!c){c=Math.random().toString(36).slice(2,6).toUpperCase();rc.value=c}shareInvite(c)};
-    document.getElementById('jb').onclick=()=>{uname=document.getElementById('nm').value.trim();room=document.getElementById('rc').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
-      if(!uname||!room){err='Enter your name and a room code.';return draw()}
-      try{localStorage.setItem('dk_room',room);localStorage.setItem('dk_name',uname)}catch(e){}join()};return}
+    const pb=document.getElementById('pb');if(pb)pb.onclick=()=>go(newCode(),true);
+    const cr=document.getElementById('cr');if(cr)cr.onclick=()=>go(newCode(),false);
+    document.getElementById('jb').onclick=()=>{const c=cleanCode(document.getElementById('rc').value);
+      if(!c){err='Type the room code your friend shared.';return draw()}go(c,false)};return}
   if(!S.game){winAt=0;prevTL=0;const n=S.players.length,mine=S.players[S.me]?S.players[S.me].avatar:'';
     let h=`<div class="panel"><div class="logo sm">DONKEY</div><div class="sub">Room code (share it with friends)</div><div class="code">${esc(S.room)}</div><div style="margin:8px 0"><button id="inv2" class="sec">🔗 Invite friends</button></div><div class="sub">${n}/5 players seated</div>`;
     S.players.forEach((p,i)=>h+=`<div class="seat"><span class="big">${p.avatar||'🙂'}</span><span>${esc(p.name)}${p.voice?' 🎙':''}${i===S.me?' (you)':''}${p.bot?' (bot · '+(p.level||'easy')+')':''}${p.online?'':' (offline)'}</span></div>`);
